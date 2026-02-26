@@ -1,0 +1,761 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import { 
+  Search, 
+  Plus, 
+  Filter, 
+  ChevronRight, 
+  Mail, 
+  Briefcase, 
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  TrendingUp,
+  UserCheck,
+  UserX,
+  ArrowLeft,
+  Users,
+  Save,
+  RefreshCw
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import Sidebar from './components/Sidebar';
+import CompetencyScoring from './components/CompetencyScoring';
+import { Candidate, CandidateStatus, InterviewData } from './types';
+import { MOCK_CANDIDATES, HR_COMPETENCIES, TECH_COMPETENCIES } from './constants';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
+  const [isInterviewing, setIsInterviewing] = useState<'hr' | 'tech' | null>(null);
+
+  // Interview Form State
+  const [interviewerName, setInterviewerName] = useState('');
+  const [interviewScores, setInterviewScores] = useState<Record<string, { score: number; comments: string }>>({});
+  const [overallComments, setOverallComments] = useState('');
+  const [recommendation, setRecommendation] = useState<'Proceed' | 'Hold' | 'Reject'>('Hold');
+
+  // Fetch candidates on mount
+  useEffect(() => {
+    fetchCandidates();
+  }, []);
+
+  const fetchCandidates = async () => {
+    setIsLoading(true);
+    try {
+      const response = await fetch('/api/candidates');
+      const data = await response.json();
+      if (data.length === 0) {
+        // Seed with mock data if empty
+        for (const candidate of MOCK_CANDIDATES) {
+          await saveCandidate(candidate);
+        }
+        const refreshed = await fetch('/api/candidates');
+        setCandidates(await refreshed.json());
+      } else {
+        setCandidates(data);
+      }
+    } catch (error) {
+      console.error('Failed to fetch candidates:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const saveCandidate = async (candidate: Candidate) => {
+    try {
+      await fetch('/api/candidates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(candidate),
+      });
+    } catch (error) {
+      console.error('Failed to save candidate:', error);
+    }
+  };
+
+  const filteredCandidates = useMemo(() => {
+    return candidates.filter(c => 
+      c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      c.position.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      c.email.toLowerCase().includes(searchQuery.toLowerCase())
+    );
+  }, [candidates, searchQuery]);
+
+  const stats = useMemo(() => ({
+    total: candidates.length,
+    hired: candidates.filter(c => c.status === CandidateStatus.HIRED).length,
+    pending: candidates.filter(c => c.status !== CandidateStatus.HIRED && c.status !== CandidateStatus.REJECTED).length,
+    rejected: candidates.filter(c => c.status === CandidateStatus.REJECTED).length,
+  }), [candidates]);
+
+  const handleStartInterview = (type: 'hr' | 'tech') => {
+    setIsInterviewing(type);
+    setInterviewerName('');
+    setInterviewScores({});
+    setOverallComments('');
+    setRecommendation('Hold');
+  };
+
+  const handleSaveInterview = async () => {
+    if (!selectedCandidate || !isInterviewing) return;
+
+    const interviewData: InterviewData = {
+      interviewer: interviewerName,
+      date: new Date().toISOString().split('T')[0],
+      competencies: Object.entries(interviewScores).map(([name, data]) => ({
+        id: Math.random().toString(36).substr(2, 9),
+        name,
+        score: (data as { score: number; comments: string }).score,
+        comments: (data as { score: number; comments: string }).comments
+      })),
+      overallComments,
+      recommendation,
+      startupFitScore: Math.floor(Math.random() * 2) + 4 // Mock fit score for startups
+    };
+
+    const updatedCandidate = { ...selectedCandidate };
+    if (isInterviewing === 'hr') {
+      updatedCandidate.hrInterview = interviewData;
+      updatedCandidate.status = recommendation === 'Proceed' ? CandidateStatus.TECH_INTERVIEW : (recommendation === 'Reject' ? CandidateStatus.REJECTED : CandidateStatus.HR_INTERVIEW);
+    } else {
+      updatedCandidate.techInterview = interviewData;
+      updatedCandidate.status = recommendation === 'Proceed' ? CandidateStatus.OFFER : (recommendation === 'Reject' ? CandidateStatus.REJECTED : CandidateStatus.TECH_INTERVIEW);
+      
+      if (updatedCandidate.hrInterview && updatedCandidate.techInterview) {
+        const hrAvg = updatedCandidate.hrInterview.competencies.reduce((acc, curr) => acc + curr.score, 0) / updatedCandidate.hrInterview.competencies.length;
+        const techAvg = updatedCandidate.techInterview.competencies.reduce((acc, curr) => acc + curr.score, 0) / updatedCandidate.techInterview.competencies.length;
+        updatedCandidate.finalScore = (hrAvg + techAvg) / 2;
+      }
+    }
+
+    await saveCandidate(updatedCandidate);
+    await fetchCandidates();
+    setSelectedCandidate(updatedCandidate);
+    setIsInterviewing(null);
+  };
+
+  const renderDashboard = () => (
+    <div className="space-y-8">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+        {[
+          { label: 'Total Applicants', value: stats.total, icon: Users, color: 'text-blue-600', bg: 'bg-blue-50' },
+          { label: 'Hired', value: stats.hired, icon: UserCheck, color: 'text-emerald-600', bg: 'bg-emerald-50' },
+          { label: 'In Progress', value: stats.pending, icon: Clock, color: 'text-amber-600', bg: 'bg-amber-50' },
+          { label: 'Rejected', value: stats.rejected, icon: UserX, color: 'text-rose-600', bg: 'bg-rose-50' },
+        ].map((stat, i) => (
+          <motion.div 
+            key={i}
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.1 }}
+            className="card p-6 flex items-center gap-4"
+          >
+            <div className={`p-3 rounded-xl ${stat.bg} ${stat.color}`}>
+              <stat.icon size={24} />
+            </div>
+            <div>
+              <p className="text-sm text-slate-500 font-medium">{stat.label}</p>
+              <p className="text-2xl font-bold text-slate-900">{stat.value}</p>
+            </div>
+          </motion.div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="lg:col-span-2 space-y-6">
+          <div className="flex justify-between items-center">
+            <h2 className="text-xl font-bold text-slate-800">Recent Candidates</h2>
+            <button onClick={() => setActiveTab('candidates')} className="text-bidayah-blue text-sm font-semibold hover:underline cursor-pointer">View All</button>
+          </div>
+          <div className="space-y-4">
+            {candidates.slice(0, 5).map((candidate) => (
+              <div key={candidate.id} className="card p-4 flex items-center justify-between hover:border-bidayah-blue/30 transition-all cursor-pointer" onClick={() => { setSelectedCandidate(candidate); setActiveTab('candidates'); }}>
+                <div className="flex items-center gap-4">
+                  <div className="w-10 h-10 bg-slate-100 rounded-full flex items-center justify-center text-slate-600 font-bold">
+                    {candidate.name.charAt(0)}
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-slate-900">{candidate.name}</h3>
+                    <p className="text-xs text-slate-500">{candidate.position}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-6">
+                  <div className="flex gap-1">
+                    {candidate.tags?.slice(0, 2).map(tag => (
+                      <span key={tag} className="hidden md:inline-block px-2 py-0.5 bg-slate-100 text-slate-500 rounded text-[10px] font-bold">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-xs font-medium ${
+                    candidate.status === CandidateStatus.HIRED ? 'bg-emerald-100 text-emerald-700' :
+                    candidate.status === CandidateStatus.REJECTED ? 'bg-rose-100 text-rose-700' :
+                    'bg-blue-100 text-blue-700'
+                  }`}>
+                    {candidate.status}
+                  </span>
+                  <ChevronRight size={16} className="text-slate-300" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-6">
+          <div className="card p-6 bg-gradient-to-br from-bidayah-blue to-slate-900 text-white">
+            <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
+              <TrendingUp size={20} className="text-bidayah-gold" />
+              Startup Success Metrics
+            </h2>
+            <div className="space-y-4">
+              <div className="flex justify-between items-center border-b border-white/10 pb-3">
+                <span className="text-sm text-white/60">Avg. Startup Fit</span>
+                <span className="text-xl font-bold text-bidayah-gold">4.2/5.0</span>
+              </div>
+              <div className="flex justify-between items-center border-b border-white/10 pb-3">
+                <span className="text-sm text-white/60">ATS Pass Rate</span>
+                <span className="text-xl font-bold text-bidayah-gold">68%</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-white/60">Time to Hire</span>
+                <span className="text-xl font-bold text-bidayah-gold">14 Days</span>
+              </div>
+              <button className="w-full py-2 bg-bidayah-gold text-bidayah-blue font-bold rounded-lg text-sm mt-2 hover:opacity-90 transition-all">
+                Download Client Report
+              </button>
+            </div>
+          </div>
+
+          <div className="card p-6 space-y-6">
+            <h2 className="text-xl font-bold text-slate-800">Hiring Pipeline</h2>
+            <div className="space-y-4">
+              {[
+                { label: 'Applied', count: candidates.filter(c => c.status === CandidateStatus.APPLIED).length, color: 'bg-slate-400' },
+                { label: 'ATS Screening', count: candidates.filter(c => c.status === CandidateStatus.ATS_SCREENING).length, color: 'bg-bidayah-gold' },
+                { label: 'HR Interview', count: candidates.filter(c => c.status === CandidateStatus.HR_INTERVIEW).length, color: 'bg-blue-500' },
+                { label: 'Technical Interview', count: candidates.filter(c => c.status === CandidateStatus.TECH_INTERVIEW).length, color: 'bg-indigo-500' },
+              ].map((stage, i) => (
+                <div key={i} className="space-y-2">
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-600 font-medium">{stage.label}</span>
+                    <span className="text-slate-900 font-bold">{stage.count}</span>
+                  </div>
+                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <motion.div 
+                      initial={{ width: 0 }}
+                      animate={{ width: `${(stage.count / Math.max(candidates.length, 1)) * 100}%` }}
+                      className={`h-full ${stage.color}`}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderCandidateDetails = () => {
+    if (!selectedCandidate) return null;
+
+    if (isInterviewing) {
+      const currentCompetencies = isInterviewing === 'hr' ? HR_COMPETENCIES : TECH_COMPETENCIES;
+      return (
+        <div className="max-w-4xl mx-auto space-y-8">
+          <div className="flex items-center gap-4">
+            <button onClick={() => setIsInterviewing(null)} className="p-2 hover:bg-slate-100 rounded-full transition-all cursor-pointer">
+              <ArrowLeft size={20} />
+            </button>
+            <div>
+              <h2 className="text-2xl font-bold text-slate-900">
+                {isInterviewing === 'hr' ? 'HR Interview' : 'Technical Interview'}
+              </h2>
+              <p className="text-slate-500">Candidate: {selectedCandidate.name}</p>
+            </div>
+          </div>
+
+          <div className="card p-8 space-y-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-2">
+                <label className="text-sm font-semibold text-slate-600">Interviewer Name</label>
+                <input 
+                  className="input-field" 
+                  placeholder="Enter your name" 
+                  value={interviewerName}
+                  onChange={(e) => setInterviewerName(e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-semibold text-slate-600">Recommendation</label>
+                <select 
+                  className="input-field"
+                  value={recommendation}
+                  onChange={(e) => setRecommendation(e.target.value as any)}
+                >
+                  <option value="Hold">Hold</option>
+                  <option value="Proceed">Proceed</option>
+                  <option value="Reject">Reject</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <h3 className="text-lg font-bold text-slate-800 border-b pb-2">Competency Scoring</h3>
+              <CompetencyScoring 
+                competencies={currentCompetencies}
+                scores={interviewScores}
+                onUpdate={(name, score, comments) => setInterviewScores(prev => ({ ...prev, [name]: { score, comments } }))}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-semibold text-slate-600">Overall Comments</label>
+              <textarea 
+                className="input-field h-32" 
+                placeholder="Summary of the interview..."
+                value={overallComments}
+                onChange={(e) => setOverallComments(e.target.value)}
+              />
+            </div>
+
+            <div className="flex justify-end gap-4 pt-4">
+              <button onClick={() => setIsInterviewing(null)} className="btn-secondary">Cancel</button>
+              <button onClick={handleSaveInterview} className="btn-primary">Save Interview Results</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-8">
+        <div className="flex items-center justify-between">
+          <button onClick={() => setSelectedCandidate(null)} className="flex items-center gap-2 text-slate-500 hover:text-bidayah-blue transition-all cursor-pointer">
+            <ArrowLeft size={20} />
+            <span>Back to List</span>
+          </button>
+          <div className="flex gap-3">
+            {!selectedCandidate.hrInterview && (
+              <button onClick={() => handleStartInterview('hr')} className="btn-primary">Start HR Interview</button>
+            )}
+            {selectedCandidate.hrInterview && !selectedCandidate.techInterview && (
+              <button onClick={() => handleStartInterview('tech')} className="btn-primary">Start Technical Interview</button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          <div className="lg:col-span-1 space-y-6">
+            <div className="card p-6 text-center">
+              <div className="w-24 h-24 bg-bidayah-blue text-white rounded-full flex items-center justify-center text-3xl font-bold mx-auto mb-4">
+                {selectedCandidate.name.charAt(0)}
+              </div>
+              <h2 className="text-2xl font-bold text-slate-900">{selectedCandidate.name}</h2>
+              <p className="text-slate-500 mb-4">{selectedCandidate.position}</p>
+              
+              <div className="flex flex-wrap justify-center gap-2 mb-6">
+                {selectedCandidate.tags.map(tag => (
+                  <span key={tag} className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md text-[10px] font-bold uppercase tracking-wider">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+
+              <div className="flex justify-center gap-2 mb-6">
+                <span className={`px-3 py-1 rounded-full text-xs font-medium ${
+                  selectedCandidate.status === CandidateStatus.HIRED ? 'bg-emerald-100 text-emerald-700' :
+                  selectedCandidate.status === CandidateStatus.REJECTED ? 'bg-rose-100 text-rose-700' :
+                  'bg-blue-100 text-blue-700'
+                }`}>
+                  {selectedCandidate.status}
+                </span>
+              </div>
+              
+              {selectedCandidate.finalScore && (
+                <div className="p-4 bg-bidayah-gold/10 rounded-xl border border-bidayah-gold/20 mb-6">
+                  <p className="text-xs text-bidayah-gold font-bold uppercase tracking-wider mb-1">Final Score</p>
+                  <p className="text-3xl font-black text-bidayah-gold">{selectedCandidate.finalScore.toFixed(1)} / 5.0</p>
+                </div>
+              )}
+
+              <div className="space-y-3 text-left border-t pt-6">
+                <div className="flex items-center gap-3 text-sm text-slate-600">
+                  <Mail size={16} />
+                  <span>{selectedCandidate.email}</span>
+                </div>
+                <div className="flex items-center gap-3 text-sm text-slate-600">
+                  <Briefcase size={16} />
+                  <span>{selectedCandidate.position}</span>
+                </div>
+                <div className="flex items-center gap-3 text-sm text-slate-600">
+                  <CalendarIcon size={16} />
+                  <span>Applied: {selectedCandidate.appliedDate}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Startup Insights - Attraction Feature */}
+            <div className="card p-6 bg-bidayah-blue text-white">
+              <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                <TrendingUp size={20} className="text-bidayah-gold" />
+                Startup Insights
+              </h3>
+              <div className="space-y-4">
+                <div className="p-3 bg-white/10 rounded-lg border border-white/10">
+                  <p className="text-[10px] text-white/60 uppercase font-bold mb-1">AI Matching Profile</p>
+                  <p className="text-sm font-medium">
+                    {selectedCandidate.atsAnalysis?.aiSummary || "Awaiting ATS analysis..."}
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3 bg-white/10 rounded-lg border border-white/10 text-center">
+                    <p className="text-[10px] text-white/60 uppercase font-bold mb-1">Agility</p>
+                    <p className="text-xl font-bold">High</p>
+                  </div>
+                  <div className="p-3 bg-white/10 rounded-lg border border-white/10 text-center">
+                    <p className="text-[10px] text-white/60 uppercase font-bold mb-1">Risk Fit</p>
+                    <p className="text-xl font-bold">92%</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-2 space-y-8">
+            {/* ATS Analysis Section */}
+            <div className="card overflow-hidden border-bidayah-gold/30">
+              <div className="bg-bidayah-gold/5 p-4 border-b border-bidayah-gold/20 flex justify-between items-center">
+                <h3 className="font-bold text-bidayah-gold flex items-center gap-2">
+                  <Search size={18} />
+                  ATS Resume Analysis
+                </h3>
+                {selectedCandidate.atsAnalysis ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-bidayah-gold">Match Score:</span>
+                    <span className="text-lg font-black text-bidayah-gold">{selectedCandidate.atsAnalysis.score}%</span>
+                  </div>
+                ) : (
+                  <button className="btn-primary text-xs py-1 px-3">Run Analysis</button>
+                )}
+              </div>
+              {selectedCandidate.atsAnalysis ? (
+                <div className="p-6 space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="p-4 bg-slate-50 rounded-xl border border-slate-100 text-center">
+                      <p className="text-[10px] text-slate-500 uppercase font-bold mb-1">Experience Match</p>
+                      <p className="text-2xl font-bold text-slate-900">{selectedCandidate.atsAnalysis.experienceMatch}%</p>
+                    </div>
+                    <div className="p-4 bg-slate-50 rounded-xl border border-slate-100 text-center">
+                      <p className="text-[10px] text-slate-500 uppercase font-bold mb-1">Education Match</p>
+                      <p className="text-2xl font-bold text-slate-900">{selectedCandidate.atsAnalysis.educationMatch}%</p>
+                    </div>
+                    <div className="p-4 bg-slate-50 rounded-xl border border-slate-100 text-center">
+                      <p className="text-[10px] text-slate-500 uppercase font-bold mb-1">Keyword Density</p>
+                      <p className="text-2xl font-bold text-slate-900">Optimal</p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-3">
+                      <p className="text-xs font-bold text-emerald-600 uppercase">Keywords Found</p>
+                      <div className="flex flex-wrap gap-2">
+                        {selectedCandidate.atsAnalysis.keywordsMatched.map(kw => (
+                          <span key={kw} className="px-2 py-1 bg-emerald-50 text-emerald-700 rounded text-[10px] font-medium border border-emerald-100">
+                            {kw}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-3">
+                      <p className="text-xs font-bold text-rose-600 uppercase">Missing Keywords</p>
+                      <div className="flex flex-wrap gap-2">
+                        {selectedCandidate.atsAnalysis.keywordsMissing.map(kw => (
+                          <span key={kw} className="px-2 py-1 bg-rose-50 text-rose-700 rounded text-[10px] font-medium border border-rose-100">
+                            {kw}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-12 text-center text-slate-400">
+                  <AlertCircle size={32} className="mx-auto mb-3 opacity-20" />
+                  <p>Resume has not been analyzed yet.</p>
+                </div>
+              )}
+            </div>
+
+            {/* HR Interview Section */}
+            <div className="card overflow-hidden">
+              <div className="bg-slate-50 p-4 border-b flex justify-between items-center">
+                <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                  <TrendingUp size={18} className="text-blue-600" />
+                  HR Feedback & Culture Fit
+                </h3>
+                {selectedCandidate.hrInterview ? (
+                  <span className="text-xs font-bold text-emerald-600 flex items-center gap-1">
+                    <CheckCircle2 size={14} /> Completed
+                  </span>
+                ) : (
+                  <span className="text-xs font-bold text-slate-400 flex items-center gap-1">
+                    <Clock size={14} /> Pending
+                  </span>
+                )}
+              </div>
+              {selectedCandidate.hrInterview ? (
+                <div className="p-6 space-y-6">
+                  <div className="grid grid-cols-3 gap-4 text-sm">
+                    <div>
+                      <p className="text-slate-500">Interviewer</p>
+                      <p className="font-semibold">{selectedCandidate.hrInterview.interviewer}</p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Date</p>
+                      <p className="font-semibold">{selectedCandidate.hrInterview.date}</p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Startup Fit</p>
+                      <div className="flex gap-1 mt-1">
+                        {[1, 2, 3, 4, 5].map(i => (
+                          <div key={i} className={`w-2 h-2 rounded-full ${i <= (selectedCandidate.hrInterview?.startupFitScore || 0) ? 'bg-bidayah-gold' : 'bg-slate-200'}`} />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="space-y-4">
+                    <p className="text-sm font-bold text-slate-700">Competency Scores</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {selectedCandidate.hrInterview.competencies.map((comp) => (
+                        <div key={comp.id} className="p-3 bg-slate-50 rounded-lg border border-slate-100">
+                          <div className="flex justify-between items-center mb-1">
+                            <span className="text-xs font-medium text-slate-600">{comp.name}</span>
+                            <span className="text-xs font-bold text-bidayah-blue">{comp.score}/5</span>
+                          </div>
+                          <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                            <div className="h-full bg-bidayah-blue" style={{ width: `${(comp.score / 5) * 100}%` }} />
+                          </div>
+                          {comp.comments && <p className="text-[10px] text-slate-400 mt-2 italic">"{comp.comments}"</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="p-4 bg-slate-50 rounded-lg border border-slate-100">
+                    <p className="text-xs font-bold text-slate-700 mb-2 uppercase">Overall HR Feedback</p>
+                    <p className="text-sm text-slate-600 italic">"{selectedCandidate.hrInterview.overallComments}"</p>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-12 text-center text-slate-400">
+                  <AlertCircle size={32} className="mx-auto mb-3 opacity-20" />
+                  <p>HR Interview has not been conducted yet.</p>
+                </div>
+              )}
+            </div>
+
+            {/* Technical Interview Section */}
+            <div className="card overflow-hidden">
+              <div className="bg-slate-50 p-4 border-b flex justify-between items-center">
+                <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                  <TrendingUp size={18} className="text-indigo-600" />
+                  Technical Feedback & Skills
+                </h3>
+                {selectedCandidate.techInterview ? (
+                  <span className="text-xs font-bold text-emerald-600 flex items-center gap-1">
+                    <CheckCircle2 size={14} /> Completed
+                  </span>
+                ) : (
+                  <span className="text-xs font-bold text-slate-400 flex items-center gap-1">
+                    <Clock size={14} /> Pending
+                  </span>
+                )}
+              </div>
+              {selectedCandidate.techInterview ? (
+                <div className="p-6 space-y-6">
+                  <div className="grid grid-cols-3 gap-4 text-sm">
+                    <div>
+                      <p className="text-slate-500">Interviewer</p>
+                      <p className="font-semibold">{selectedCandidate.techInterview.interviewer}</p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Date</p>
+                      <p className="font-semibold">{selectedCandidate.techInterview.date}</p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Technical Depth</p>
+                      <div className="flex gap-1 mt-1">
+                        {[1, 2, 3, 4, 5].map(i => (
+                          <div key={i} className={`w-2 h-2 rounded-full ${i <= (selectedCandidate.techInterview?.startupFitScore || 0) ? 'bg-indigo-500' : 'bg-slate-200'}`} />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="space-y-4">
+                    <p className="text-sm font-bold text-slate-700">Competency Scores</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {selectedCandidate.techInterview.competencies.map((comp) => (
+                        <div key={comp.id} className="p-3 bg-slate-50 rounded-lg border border-slate-100">
+                          <div className="flex justify-between items-center mb-1">
+                            <span className="text-xs font-medium text-slate-600">{comp.name}</span>
+                            <span className="text-xs font-bold text-bidayah-blue">{comp.score}/5</span>
+                          </div>
+                          <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                            <div className="h-full bg-indigo-500" style={{ width: `${(comp.score / 5) * 100}%` }} />
+                          </div>
+                          {comp.comments && <p className="text-[10px] text-slate-400 mt-2 italic">"{comp.comments}"</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="p-4 bg-slate-50 rounded-lg border border-slate-100">
+                    <p className="text-xs font-bold text-slate-700 mb-2 uppercase">Overall Technical Feedback</p>
+                    <p className="text-sm text-slate-600 italic">"{selectedCandidate.techInterview.overallComments}"</p>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-12 text-center text-slate-400">
+                  <AlertCircle size={32} className="mx-auto mb-3 opacity-20" />
+                  <p>Technical Interview has not been conducted yet.</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderCandidateList = () => (
+    <div className="space-y-6">
+      <div className="flex flex-col md:flex-row gap-4 justify-between items-center">
+        <div className="relative w-full md:w-96">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+          <input 
+            type="text" 
+            placeholder="Search candidates..." 
+            className="input-field pl-10"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+        <div className="flex gap-3 w-full md:w-auto">
+          <button className="btn-secondary flex-1 md:flex-none">
+            <Filter size={18} />
+            Filter
+          </button>
+          <button className="btn-primary flex-1 md:flex-none">
+            <Plus size={18} />
+            Add Candidate
+          </button>
+        </div>
+      </div>
+
+      <div className="card overflow-hidden">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200">
+              <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Candidate</th>
+              <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Position</th>
+              <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Status</th>
+              <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Applied Date</th>
+              <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filteredCandidates.map((candidate) => (
+              <tr 
+                key={candidate.id} 
+                className="hover:bg-slate-50 transition-all cursor-pointer group"
+                onClick={() => setSelectedCandidate(candidate)}
+              >
+                <td className="px-6 py-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 bg-slate-100 rounded-full flex items-center justify-center text-slate-600 font-bold text-xs">
+                      {candidate.name.charAt(0)}
+                    </div>
+                    <div>
+                      <p className="font-semibold text-slate-900">{candidate.name}</p>
+                      <p className="text-xs text-slate-500">{candidate.email}</p>
+                    </div>
+                  </div>
+                </td>
+                <td className="px-6 py-4 text-sm text-slate-600">{candidate.position}</td>
+                <td className="px-6 py-4">
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                    candidate.status === CandidateStatus.HIRED ? 'bg-emerald-100 text-emerald-700' :
+                    candidate.status === CandidateStatus.REJECTED ? 'bg-rose-100 text-rose-700' :
+                    'bg-blue-100 text-blue-700'
+                  }`}>
+                    {candidate.status}
+                  </span>
+                </td>
+                <td className="px-6 py-4 text-sm text-slate-500">{candidate.appliedDate}</td>
+                <td className="px-6 py-4 text-right">
+                  <button className="p-2 text-slate-300 group-hover:text-bidayah-blue transition-all">
+                    <ChevronRight size={18} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 relative">
+      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
+      
+      {isLoading && (
+        <div className="absolute inset-0 bg-white/50 backdrop-blur-sm z-50 flex items-center justify-center">
+          <div className="flex flex-col items-center gap-3">
+            <RefreshCw className="animate-spin text-bidayah-blue" size={40} />
+            <p className="text-bidayah-blue font-bold">Loading Data...</p>
+          </div>
+        </div>
+      )}
+      
+      <main className="flex-1 p-8 overflow-y-auto">
+        <header className="flex justify-between items-center mb-10">
+          <div>
+            <h1 className="text-3xl font-black text-slate-900 tracking-tight">
+              {activeTab === 'dashboard' ? 'HR Overview' : 
+               activeTab === 'candidates' ? 'Candidate Management' : 
+               activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
+            </h1>
+            <p className="text-slate-500 font-medium">Welcome back, HR Manager</p>
+          </div>
+          <div className="flex items-center gap-4">
+            <div className="text-right hidden md:block">
+              <p className="text-sm font-bold text-slate-900">Majd Habash</p>
+              <p className="text-xs text-slate-500">Admin Access</p>
+            </div>
+            <div className="w-10 h-10 bg-bidayah-gold rounded-full flex items-center justify-center text-white font-bold shadow-lg">
+              MH
+            </div>
+          </div>
+        </header>
+
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={selectedCandidate ? `details-${selectedCandidate.id}` : activeTab}
+            initial={{ opacity: 0, x: 10 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -10 }}
+            transition={{ duration: 0.2 }}
+          >
+            {selectedCandidate ? renderCandidateDetails() : (
+              activeTab === 'dashboard' ? renderDashboard() : renderCandidateList()
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </main>
+    </div>
+  );
+}

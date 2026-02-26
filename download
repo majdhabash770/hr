@@ -1,0 +1,44 @@
+import React from 'react';
+import { Star } from 'lucide-react';
+
+interface CompetencyScoringProps {
+  competencies: string[];
+  scores: Record<string, { score: number; comments: string }>;
+  onUpdate: (name: string, score: number, comments: string) => void;
+}
+
+export default function CompetencyScoring({ competencies, scores, onUpdate }: CompetencyScoringProps) {
+  return (
+    <div className="space-y-6">
+      {competencies.map((comp) => (
+        <div key={comp} className="p-4 bg-slate-50 rounded-xl border border-slate-200">
+          <div className="flex justify-between items-center mb-3">
+            <label className="font-semibold text-slate-700">{comp}</label>
+            <div className="flex gap-1">
+              {[1, 2, 3, 4, 5].map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => onUpdate(comp, num, scores[comp]?.comments || '')}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
+                    (scores[comp]?.score || 0) >= num
+                      ? 'bg-bidayah-gold text-white'
+                      : 'bg-white text-slate-400 border border-slate-200 hover:border-bidayah-gold'
+                  }`}
+                >
+                  <Star size={14} fill={(scores[comp]?.score || 0) >= num ? "currentColor" : "none"} />
+                </button>
+              ))}
+            </div>
+          </div>
+          <textarea
+            placeholder={`Comments for ${comp}...`}
+            className="input-field text-sm h-20 resize-none"
+            value={scores[comp]?.comments || ''}
+            onChange={(e) => onUpdate(comp, scores[comp]?.score || 0, e.target.value)}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
